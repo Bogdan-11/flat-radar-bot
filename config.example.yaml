@@ -1,0 +1,77 @@
+profile:
+  name: "Минск — Ликвидная вторичка"
+  country_code: "BY"
+  city: "minsk"
+  display_currency: "BYN"
+  secondary_currency: "USD"
+  timezone: "Europe/Minsk"
+
+budget:
+  min: 0
+  target_min: 270000          # Желаемая цена до 270 000 BYN
+  target_max: 300000          # Предельный лимит 300 000 BYN
+  watch_buffer_max: 320000    # Тихий буфер под торг (+6.7%)
+  currency: "BYN"
+  min_price_change_pct: 1.5   # Игнорировать мелкий шум от курса валют
+
+filters:
+  market_type: "secondary"    # secondary | primary | any
+  exclude_first_floor: true   # Строго не 1-й этаж
+  exclude_last_floor: true    # Строго не последний этаж
+  min_rooms: 1
+  max_rooms: 4
+  min_area_total: 25.0
+  min_area_living: 0.0
+  include_auctions: true
+  sort_by: "score_desc"       # score_desc | area_living_desc | price_asc | price_m2_asc | newest
+
+geo:
+  # После включения GitHub Pages впишите ссылку: https://<ваш-логин>.github.io/<репозиторий>/map.html
+  map_webapp_url: ""
+  default_center: [53.9006, 27.5590]
+  default_zoom: 11
+  metro_radius_m: 1200
+  # Режимы для Минска:
+  #   blue_core       — строго Синяя ветка от Михалово до Востока (11 станций)
+  #   expanded_liquid — ядро Синей + края Синей + запад Красной + Зелёная (1-2 оч. + стройка 2028)
+  #   map_zones       — только области, нарисованные вами на интерактивной карте
+  #   all_city        — весь город без геоограничений
+  geo_preset: "expanded_liquid"
+  preset_zones_file: "presets/minsk_zones.json"
+
+liquidity:
+  # Налог на аренду в РБ (2026): fixed_per_room (53 BYN Минск, 49 BYN Минский р-н) или pct_of_rent
+  rental_tax_mode: "fixed_per_room"
+  rental_tax_value: 53.0
+  vacancy_pct: 5.0
+  maintenance_pct_yr: 0.7
+  alert_min_score: 65
+
+providers:
+  enabled:
+    - "by.kufar"
+    - "by.onliner"
+    - "by.realt"
+    - "by.domovita"
+    - "by.auctions:eauction"
+    - "by.auctions:mgcn"
+    - "by.auctions:nca"
+    - "by.auctions:beltorgi"
+    - "by.auctions:ipmtorgi"
+  poll_interval_minutes: 20
+  verify_interval_hours: 6
+  verify_batch_size: 25
+  archive_delete_after_days: 14
+  max_pages_per_source: 4
+  http_client: "auto"         # auto (primp -> curl_cffi -> aiohttp) | primp | aiohttp
+  proxy_url: ""               # опционально, например socks5://user:pass@host:port
+
+fx:
+  primary_provider: "nbrb"    # nbrb (для BY) | frankfurter (для мира)
+  cache_ttl_hours: 12
+
+notifications:
+  quiet_hours: "23:00-08:00"
+  sniper_min_score: 80        # Пробивает тихие часы при супер-ликвидном варианте
+  sniper_min_discount_pct: 10 # Пробивает тихие часы при падении цены >= 10%
+  backup_interval_days: 7

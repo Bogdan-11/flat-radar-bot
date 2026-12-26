@@ -1,0 +1,23 @@
+[Unit]
+Description=FlatRadar Ultra-Light Telegram Apartment Monitor Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/flat-radar-bot
+ExecStart=/home/pi/flat-radar-bot/.venv/bin/python -m bot
+Restart=always
+RestartSec=10
+
+Environment=MALLOC_ARENA_MAX=2
+Environment=PYTHONOPTIMIZE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+
+MemoryHigh=128M
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target

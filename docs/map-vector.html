@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FlatRadar — Векторная карта мира</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.2.0/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.2.0/dist/maplibre-gl.js"></script>
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: var(--tg-viewport-stable-height, 100vh); overflow: hidden; font-family: system-ui, sans-serif; }
+    .panel { position: fixed; top: 10px; right: 10px; z-index: 10; display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,0.92); padding: 8px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.22); max-width: 210px; font-size: 13px; }
+    .panel button { padding: 7px 10px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    .panel button.sec { background: #e5e7eb; color: #111827; }
+    .row { display: flex; align-items: center; gap: 6px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="panel">
+    <div><b>Режим:</b> тап по карте ставит центр круга</div>
+    <div class="row">
+      <label for="rad">Радиус:</label>
+      <input id="rad" type="range" min="300" max="15000" step="100" value="1500" style="width:95px" />
+      <span id="radVal">1.5 км</span>
+    </div>
+    <button id="btnSendCircle">✅ Сохранить круг</button>
+    <button id="btnSendScreen" class="sec">📐 Взять экран</button>
+  </div>
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready(); tg.expand();
+      if (tg.isVersionAtLeast && tg.isVersionAtLeast('7.7') && tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    }
+    const p = new URLSearchParams((location.hash || location.search).replace(/^[#?]/, ''));
+    const lat0 = parseFloat(p.get('lat')) || 53.9006;
+    const lon0 = parseFloat(p.get('lon')) || 27.5590;
+    const z0 = parseInt(p.get('z'), 10) || 11;
+    const styleUrl = (tg && tg.colorScheme === 'dark') ? 'https://tiles.openfreemap.org/styles/fiord' : 'https://tiles.openfreemap.org/styles/bright';
+    const map = new maplibregl.Map({ container: 'map', style: styleUrl, center: [lon0, lat0], zoom: z0 });
+    let center = [lon0, lat0];
+    let marker = new maplibregl.Marker({ color: '#2563eb' }).setLngLat(center).addTo(map);
+    map.on('click', e => { center = [e.lngLat.lng, e.lngLat.lat]; marker.setLngLat(center); });
+    const radInput = document.getElementById('rad'), radVal = document.getElementById('radVal');
+    radInput.oninput = () => { radVal.textContent = (radInput.value / 1000).toFixed(1) + ' км'; };
+    function emit(payload) { if (tg && tg.sendData) tg.sendData(payload); else alert(payload); }
+    document.getElementById('btnSendCircle').onclick = () => emit(JSON.stringify({ v: 1, zones: [{ t: 'c', lat: +center[1].toFixed(5), lon: +center[0].toFixed(5), r: +radInput.value }] }));
+    document.getElementById('btnSendScreen').onclick = () => {
+      const b = map.getBounds();
+      emit(JSON.stringify({ v: 1, zones: [{ t: 'b', s: +b.getSouth().toFixed(5), w: +b.getWest().toFixed(5), n: +b.getNorth().toFixed(5), e: +b.getEast().toFixed(5) }] }));
+    };
+  </script>
+</body>
+</html>

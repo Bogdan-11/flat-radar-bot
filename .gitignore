@@ -1,0 +1,29 @@
+# Секреты и локальные настройки
+.env
+config.yaml
+
+# База данных SQLite, журналы WAL, логи и бэкапы
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.db.gz
+data/*.sqlite*
+data/*.log*
+!data/.gitkeep
+
+# Виртуальные окружения и кэш Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Системный мусор и IDE
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
