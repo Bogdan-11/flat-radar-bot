@@ -16,24 +16,39 @@ class OnlinerProvider(BaseProvider):
     slug = "onliner"
     display_name = "Onliner"
     country_code = "BY"
-    capabilities = ProviderCapabilities(True, False, False, "USD", 1.5)
+    capabilities = ProviderCapabilities(True, False, False, "USD", 1.3)
     API_URL = "https://pk.api.onliner.by/search/apartments"
 
     async def search(self, query: dict[str, Any]) -> AsyncIterator[RawListing]:
         city = str(query.get("city", "minsk")).lower()
         city_info = self.presets.get("by_cities_bbox", {}).get(city, {})
         lb, rt = city_info.get("lb", [53.820, 27.400]), city_info.get("rt", [53.975, 27.710])
-        max_pages = int(query.get("max_pages", 4))
+        max_pages = max(8, int(query.get("max_pages", 10)))
+
+        base_params: dict[str, Any] = {
+            "bounds[lb][lat]": str(lb[0]), "bounds[lb][long]": str(lb[1]),
+            "bounds[rt][lat]": str(rt[0]), "bounds[rt][long]": str(rt[1]),
+            "order": "created_at:desc",
+        }
+        max_usd = float(query.get("max_price_usd") or 0)
+        if max_usd > 5000:
+            # +6% запас на курсовую разницу Onliner vs НБРБ
+            base_params["price[max]"] = str(int(max_usd * 1.06))
+            base_params["currency"] = "usd"
+        if query.get("market_type") == "secondary":
+            base_params["resale"] = "true"
 
         for page in range(1, max_pages + 1):
-            params = {
-                "bounds[lb][lat]": str(lb[0]), "bounds[lb][long]": str(lb[1]),
-                "bounds[rt][lat]": str(rt[0]), "bounds[rt][long]": str(rt[1]),
-                "page": str(page), "order": "created_at:desc",
-            }
+            params = dict(base_params)
+            params["page"] = str(page)
             try:
-                data = await self.http.get_json(self.API_URL, params=params, headers={"Accept": "application/json"}, use_tls=False, min_delay=self.capabilities.min_delay_sec)
+                data = await self.http.get_json(
+                    self.API_URL, params=params, headers={"Accept": "application/json"},
+                    use_tls=False, min_delay=self.capabilities.min_delay_sec,
+                )
             except Exception as e:
+                if page == 1:
+                    raise
                 log.warning("Onliner ошибка стр. %s: %s", page, e)
                 break
 
@@ -91,7 +106,7 @@ class OnlinerProvider(BaseProvider):
         if item.area_living and item.floor and item.floors_total and item.year_built:
             return item
         try:
-            status, html_text = await self.http.get(item.url, use_tls=True, min_delay=1.5)
+            status, html_text = await self.http.get(item.url, use_tls=False, min_delay=1.2)
             if status != 200:
                 return item
             txt = extract_plain_text(html_text)
@@ -124,7 +139,7 @@ class OnlinerProvider(BaseProvider):
 
     async def check_alive(self, url: str, external_id: str) -> VerifyResult:
         try:
-            status, text = await self.http.get(url, use_tls=True, min_delay=1.5)
+            status, text = await self.http.get(url, use_tls=False, min_delay=1.2)
             if status in (404, 410):
                 return VerifyResult("ARCHIVED", f"HTTP {status}")
             if status in (403, 429) or status >= 500:

@@ -16,8 +16,10 @@ budget:
 
 filters:
   market_type: "secondary"    # secondary | primary | any
-  exclude_first_floor: true   # Строго не 1-й этаж
-  exclude_last_floor: true    # Строго не последний этаж
+  exclude_first_floor: true          # Отсеивать 1-й этаж по обычной цене
+  exclude_last_floor: true           # Отсеивать последний этаж по обычной цене
+  allow_edge_floor_with_discount: true  # Разрешить 1-й и последний этаж при пониженной цене за м²
+  edge_floor_min_discount_pct: 10.0     # Мин. скидка за м² (в %) относительно медианы средних этажей
   min_rooms: 1
   max_rooms: 4
   min_area_total: 25.0
@@ -40,9 +42,9 @@ geo:
   preset_zones_file: "presets/minsk_zones.json"
 
 liquidity:
-  # Налог на аренду в РБ (2026): fixed_per_room (53 BYN Минск, 49 BYN Минский р-н) или pct_of_rent
+  # Налог на аренду в РБ (с 01.02.2027, Закон 179-З): 56 BYN/комн. Минск, 52 BYN Минский р-н (в янв. 2027: 53/49)
   rental_tax_mode: "fixed_per_room"
-  rental_tax_value: 53.0
+  rental_tax_value: 56.0
   vacancy_pct: 5.0
   maintenance_pct_yr: 0.7
   alert_min_score: 65
@@ -62,7 +64,7 @@ providers:
   verify_interval_hours: 6
   verify_batch_size: 25
   archive_delete_after_days: 14
-  max_pages_per_source: 4
+  max_pages_per_source: 8
   http_client: "auto"         # auto (primp -> curl_cffi -> aiohttp) | primp | aiohttp
   proxy_url: ""               # опционально, например socks5://user:pass@host:port
 

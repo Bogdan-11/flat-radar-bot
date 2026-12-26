@@ -15,8 +15,8 @@ from aiogram.types import FSInputFile
 from bot.config import AppConfig
 from bot.db import Database, make_fingerprint
 from bot.fx import FXService
-from bot.geo import matches_geo_filter
-from bot.scorer import compute_liquidity_score
+from bot.geo import distance_to_center_m, matches_geo_filter
+from bot.scorer import compute_liquidity_score, evaluate_edge_floor_filter, get_reference_median_usd_m2
 from providers.base import BaseProvider
 
 log = logging.getLogger(__name__)
@@ -123,6 +123,8 @@ class MonitorService:
             query = {
                 "city": city, "country_code": country, "market_type": settings["market_type"],
                 "include_auctions": settings["include_auctions"], "max_price_base": buffer_max,
+                "max_price_byn": self.fx.convert(buffer_max, currency, "BYN"),
+                "max_price_usd": self.fx.convert(buffer_max, currency, "USD"),
                 "max_pages": self.cfg.max_pages_per_source,
             }
 
@@ -144,34 +146,43 @@ class MonitorService:
                         if not settings["include_auctions"] and raw.is_auction:
                             continue
 
+                        # Если у площадки нет координат на списке (например Domovita), сначала допарсим карточку
+                        if raw.lat is None and raw.lon is None and not raw.is_auction:
+                            raw = await provider.enrich_details(raw)
+
                         geo_ok, metro_st, metro_dist, metro_grp, metro_bonus = matches_geo_filter(
                             raw.lat, raw.lon, raw.metro_name, str(settings["geo_preset"]),
                             int(settings["metro_radius_m"]), self.cfg.presets, zones, city,
+                            address_raw=f"{raw.address} {raw.title}",
                         )
                         if not geo_ok and not raw.is_auction:
                             continue
 
                         raw = await provider.enrich_details(raw)
 
+                        med_usd = await self.db.get_local_median_price_m2(
+                            city, raw.district, raw.rooms, middle_floors_only=True
+                        )
+                        ref_med_usd = get_reference_median_usd_m2(med_usd, city, raw.district, self.cfg.presets)
+
                         if not raw.is_auction:
-                            if settings["exclude_first_floor"] and raw.floor is not None and raw.floor <= 1:
-                                continue
-                            if (
-                                settings["exclude_last_floor"]
-                                and raw.floor is not None
-                                and raw.floors_total is not None
-                                and raw.floors_total > 1
-                                and raw.floor >= raw.floors_total
-                            ):
-                                continue
                             if raw.rooms is not None and (raw.rooms < int(settings["min_rooms"]) or raw.rooms > int(settings["max_rooms"])):
                                 continue
                             if raw.area_total is not None and raw.area_total < float(settings["min_area_total"]):
                                 continue
                             if raw.area_living is not None and raw.area_living < float(settings["min_area_living"]):
                                 continue
-
-                        med_usd = await self.db.get_local_median_price_m2(city, raw.district, raw.rooms)
+                            flr_ok, _, _ = evaluate_edge_floor_filter(
+                                floor=raw.floor,
+                                floors_total=raw.floors_total,
+                                price_usd=price_usd,
+                                area_total=raw.area_total,
+                                ref_median_usd_m2=ref_med_usd,
+                                settings=settings,
+                            )
+                            if not flr_ok:
+                                continue
+                        center_dist = distance_to_center_m(raw.lat, raw.lon, self.cfg.presets) if city == "minsk" else None
                         sb = compute_liquidity_score(
                             price_base=price_base, price_usd=price_usd, area_total=raw.area_total,
                             area_living=raw.area_living, rooms=raw.rooms, floor=raw.floor,
@@ -180,6 +191,7 @@ class MonitorService:
                             is_owner=raw.is_owner, is_auction=raw.is_auction, auction_risks=raw.auction_risks,
                             city=city, district=raw.district, currency=currency,
                             local_median_usd_m2=med_usd, presets=self.cfg.presets, settings=settings,
+                            center_dist_m=center_dist, metro_name=metro_st or raw.metro_name,
                         )
 
                         price_m2_usd = round(price_usd / raw.area_total, 1) if raw.area_total and raw.area_total > 5 else None

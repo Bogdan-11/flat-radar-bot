@@ -68,6 +68,15 @@ def build_card_actions_kb(listing_id: int) -> InlineKeyboardMarkup:
     ])
 
 
+def _floor_mode_label(s: dict[str, Any]) -> str:
+    if not s.get("exclude_first_floor") and not s.get("exclude_last_floor"):
+        return "разрешены без ограничений"
+    if s.get("allow_edge_floor_with_discount", True):
+        pct = float(s.get("edge_floor_min_discount_pct", 10.0))
+        return f"только со скидкой от −{pct:.0f}%/м²"
+    return "строго исключены"
+
+
 def _is_allowed(user_id: int, cfg: AppConfig) -> bool:
     return not cfg.allowed_user_ids or user_id in cfg.allowed_user_ids
 
@@ -360,7 +369,7 @@ def register_handlers(cfg: AppConfig, db: Database, fx: FXService, monitor: Moni
             f"• Страна / Город / Валюта: <b>{s['country_code']} / {s['city']} / {s['currency']}</b>\n"
             f"• Бюджет: цель <b>{s['target_min']:,.0f}</b> | край <b>{s['target_max']:,.0f}</b> | буфер <b>{s['watch_buffer_max']:,.0f} {s['currency']}</b>\n"
             f"• Рынок: <b>{s['market_type']}</b> | Аукционы: <b>{'Да' if s['include_auctions'] else 'Нет'}</b>\n"
-            f"• Этаж: не 1-й (<b>{'Да' if s['exclude_first_floor'] else 'Нет'}</b>), не посл. (<b>{'Да' if s['exclude_last_floor'] else 'Нет'}</b>)\n"
+            f"• Этажи 1/посл.: <b>{_floor_mode_label(s)}</b>\n"
             f"• Гео-режим: <b>{s['geo_preset']}</b> (радиус метро {s['metro_radius_m']} м)\n"
             f"• Сортировка: <b>{s['sort_by']}</b>"
         ).replace(",", " ")
@@ -458,12 +467,44 @@ def register_handlers(cfg: AppConfig, db: Database, fx: FXService, monitor: Moni
         await cb_settings(cb)
 
     @r.callback_query(F.data == "set:flr")
-    async def cb_toggle_floors(cb: CallbackQuery) -> None:
-        s = await db.load_settings(cfg.default_runtime_settings())
-        nv = not (s["exclude_first_floor"] and s["exclude_last_floor"])
-        await db.set_setting("exclude_first_floor", nv)
-        await db.set_setting("exclude_last_floor", nv)
-        await cb.answer("Фильтр 1/последний этаж: " + ("ВКЛ" if nv else "ВЫКЛ"))
+    async def cb_floor_menu(cb: CallbackQuery) -> None:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📉 1/посл. при цене −8%/м²", callback_data="flr:d8")],
+            [InlineKeyboardButton(text="📉 1/посл. при цене −10%/м² (рек.)", callback_data="flr:d10")],
+            [InlineKeyboardButton(text="📉 1/посл. при цене −15%/м²", callback_data="flr:d15")],
+            [InlineKeyboardButton(text="🚫 Строго без 1-го и последнего", callback_data="flr:strict")],
+            [InlineKeyboardButton(text="✅ Любые этажи без скидки", callback_data="flr:all")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="m:set")],
+        ])
+        await _safe_edit(
+            cb,
+            "🏢 <b>Режим фильтрации 1-го и последнего этажей:</b>\n"
+            "<i>При выборе скидки бот сравнивает $/м² квартиры с локальной медианой средних этажей.</i>",
+            kb,
+        )
+        await cb.answer()
+
+    @r.callback_query(F.data.startswith("flr:"))
+    async def cb_apply_floor_mode(cb: CallbackQuery) -> None:
+        mode = cb.data.split(":", 1)[1]
+        if mode == "strict":
+            await db.set_setting("exclude_first_floor", True)
+            await db.set_setting("exclude_last_floor", True)
+            await db.set_setting("allow_edge_floor_with_discount", False)
+            lbl = "Строго средние этажи"
+        elif mode == "all":
+            await db.set_setting("exclude_first_floor", False)
+            await db.set_setting("exclude_last_floor", False)
+            await db.set_setting("allow_edge_floor_with_discount", True)
+            lbl = "Все этажи"
+        else:
+            pct = float(mode.lstrip("d"))
+            await db.set_setting("exclude_first_floor", True)
+            await db.set_setting("exclude_last_floor", True)
+            await db.set_setting("allow_edge_floor_with_discount", True)
+            await db.set_setting("edge_floor_min_discount_pct", pct)
+            lbl = f"1/посл. при цене от −{pct:.0f}%/м²"
+        await cb.answer(lbl)
         await cb_settings(cb)
 
     @r.callback_query(F.data == "set:auc")
@@ -579,7 +620,8 @@ def register_handlers(cfg: AppConfig, db: Database, fx: FXService, monitor: Moni
         usd_byn = fx.get_rate("USD", s["currency"])
         by_st = st.get("by_status", {})
         provs = "\n".join(
-            f"• {p['source']}: {'✅' if p['consecutive_errors'] == 0 else '⚠️'} (посл. {p['last_count']} шт.)"
+            f"• {p['source']}: "
+            + (f"✅ ({p['last_count']} шт.)" if p['consecutive_errors'] == 0 else f"⚠️ ошибка: {html.escape(str(p['last_error'])[:80])}")
             for p in st.get("providers", [])
         ) or "• Сканирование ещё не выполнялось"
         txt = (

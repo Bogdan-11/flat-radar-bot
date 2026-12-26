@@ -290,10 +290,18 @@ class Database:
             await self.conn.commit()
             return True
 
-    async def get_local_median_price_m2(self, city: str, district: str = "", rooms: Optional[int] = None) -> Optional[float]:
+    async def get_local_median_price_m2(
+        self,
+        city: str,
+        district: str = "",
+        rooms: Optional[int] = None,
+        middle_floors_only: bool = False,
+    ) -> Optional[float]:
         assert self.conn is not None
         where = ["status='active'", "city=?", "price_m2_usd IS NOT NULL", "price_m2_usd > 200"]
         params: list[Any] = [city.lower()]
+        if middle_floors_only:
+            where.append("floor IS NOT NULL AND floor > 1 AND (floors_total IS NULL OR floors_total <= 1 OR floor < floors_total)")
         if district:
             where.append("district=?")
             params.append(district)
@@ -317,8 +325,12 @@ class Database:
             row = await cur.fetchone()
             if row and row["med"] is not None and (row["cnt"] or 0) >= 5:
                 return float(row["med"])
-        if district or rooms:
-            return await self.get_local_median_price_m2(city, district="", rooms=None)
+        if rooms:
+            return await self.get_local_median_price_m2(city, district=district, rooms=None, middle_floors_only=middle_floors_only)
+        if district:
+            return await self.get_local_median_price_m2(city, district="", rooms=None, middle_floors_only=middle_floors_only)
+        if middle_floors_only:
+            return await self.get_local_median_price_m2(city, district="", rooms=None, middle_floors_only=False)
         return None
 
     async def upsert_listing(self, data: dict[str, Any], min_price_change_pct: float = 1.5) -> tuple[str, int, float, float]:

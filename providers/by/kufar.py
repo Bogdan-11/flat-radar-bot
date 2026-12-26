@@ -29,29 +29,65 @@ class KufarProvider(BaseProvider):
     slug = "kufar"
     display_name = "Kufar"
     country_code = "BY"
-    capabilities = ProviderCapabilities(False, False, True, "BYN", 2.0)
+    capabilities = ProviderCapabilities(False, False, True, "BYN", 1.8)
 
-    API_URL = "https://api.kufar.by/search-api/v2/search/rendered-paginated"
+    API_URLS = (
+        "https://api.kufar.by/search-api/v2/search/rendered-paginated",
+        "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated",
+    )
     ITEM_URL = "https://api.kufar.by/search-api/v2/item/{ad_id}/rendered"
+
+    async def _fetch_page(self, params: dict[str, Any]) -> dict[str, Any]:
+        errs: list[str] = []
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "Origin": "https://re.kufar.by",
+            "Referer": "https://re.kufar.by/",
+        }
+        for url in self.API_URLS:
+            try:
+                data = await self.http.get_json(
+                    url, params=params, headers=headers,
+                    use_tls=True, min_delay=self.capabilities.min_delay_sec,
+                )
+                if isinstance(data, dict) and "ads" in data:
+                    return data
+                errs.append(f"{url}: ответ без поля ads")
+            except Exception as e:
+                errs.append(f"{e}")
+                log.debug("Kufar endpoint %s failed: %s", url, e)
+        raise RuntimeError("Kufar API недоступен: " + " | ".join(errs))
 
     async def search(self, query: dict[str, Any]) -> AsyncIterator[RawListing]:
         city = str(query.get("city", "minsk")).lower()
         rgn = self.presets.get("by_cities_bbox", {}).get(city, {}).get("kufar_rgn", 7)
-        max_pages = int(query.get("max_pages", 4))
+        max_pages = max(6, int(query.get("max_pages", 8)))
 
-        params: dict[str, Any] = {"cat": "1010", "typ": "sell", "rgn": str(rgn), "size": "43", "lang": "ru"}
-        if query.get("market_type") == "secondary":
-            params["prn"] = "1000"
+        params: dict[str, Any] = {
+            "cat": "1010",
+            "typ": "sell",
+            "rgn": str(rgn),
+            "size": "42",
+            "lang": "ru",
+            "sort": "lst.d",
+        }
+        # Серверный фильтр цены в копейках BYN (чтобы не тратить страницы на квартиры за $300k+)
+        max_byn = float(query.get("max_price_byn") or 0)
+        if max_byn > 10_000:
+            params["cur"] = "BYR"
+            params["prc"] = f"r:0,{int(max_byn * 100)}"
 
         cursor: Optional[str] = None
-        for _ in range(max_pages):
+        for page_i in range(max_pages):
             req_params = dict(params)
             if cursor:
                 req_params["cursor"] = cursor
             try:
-                data = await self.http.get_json(self.API_URL, params=req_params, use_tls=True, min_delay=self.capabilities.min_delay_sec)
+                data = await self._fetch_page(req_params)
             except Exception as e:
-                log.warning("Kufar ошибка страницы: %s", e)
+                if page_i == 0:
+                    raise  # Пробрасываем ошибку 1-й страницы в provider_health!
+                log.warning("Kufar остановка на стр. %d: %s", page_i + 1, e)
                 break
 
             ads = data.get("ads") or []

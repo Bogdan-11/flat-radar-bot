@@ -13,30 +13,39 @@ from providers.base import BaseProvider, ProviderCapabilities
 log = logging.getLogger(__name__)
 
 
+def _is_cf_challenge(html_text: str) -> bool:
+    head = html_text[:4000].lower()
+    return "just a moment" in head or "cf-chl" in head or "challenge-platform" in head
+
+
 class RealtProvider(BaseProvider):
     slug = "realt"
     display_name = "Realt.by"
     country_code = "BY"
-    capabilities = ProviderCapabilities(False, True, True, "USD", 2.8)
+    capabilities = ProviderCapabilities(False, True, True, "USD", 2.5)
 
     async def search(self, query: dict[str, Any]) -> AsyncIterator[RawListing]:
         city = str(query.get("city", "minsk")).lower()
-        max_pages = min(3, int(query.get("max_pages", 3)))
-        base_urls = [("https://realt.by/sale-flats/?page={page}", False)]
+        max_pages = min(5, max(3, int(query.get("max_pages", 4))))
+        max_usd = int(float(query.get("max_price_usd") or 0) * 1.06)
+        price_q = f"&priceTo={max_usd}" if max_usd > 5000 else ""
+
+        base_urls = [(f"https://realt.by/sale/flats/?page={{page}}{price_q}", False)]
         if query.get("include_auctions", True):
             base_urls.append(("https://realt.by/auctions/prodazha-kvartir/?page={page}", True))
+
+        first_page_ok = False
+        last_err: Optional[str] = None
 
         for template, is_auc in base_urls:
             for page in range(1, (1 if is_auc else max_pages) + 1):
                 url = template.format(page=page)
-                try:
-                    status, html_text = await self.http.get(url, use_tls=True, min_delay=self.capabilities.min_delay_sec)
-                    if status != 200:
-                        log.warning("Realt HTTP %s на %s", status, url)
-                        break
-                except Exception as e:
-                    log.warning("Realt ошибка запроса: %s", e)
+                status, html_text = await self.http.get(url, use_tls=True, min_delay=self.capabilities.min_delay_sec)
+                if status != 200 or _is_cf_challenge(html_text):
+                    last_err = f"HTTP {status} / антибот Cloudflare на {url}"
+                    log.warning("Realt: %s", last_err)
                     break
+                first_page_ok = True
 
                 found_any = False
                 m = re.search(r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', html_text, re.S)
@@ -48,7 +57,7 @@ class RealtProvider(BaseProvider):
                                 found_any = True
                                 yield item
                     except Exception as e:
-                        log.debug("Realt __NEXT_DATA__ parse fallback: %s", e)
+                        log.debug("Realt __NEXT_DATA__ fallback: %s", e)
 
                 if not found_any:
                     for item in self._parse_html_cards(html_text, city, is_auc):
@@ -57,10 +66,13 @@ class RealtProvider(BaseProvider):
                 if not found_any:
                     break
 
+        if not first_page_ok and last_err:
+            raise RuntimeError(f"Realt.by недоступен: {last_err}")
+
     def _find_listings_in_json(self, obj: Any) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
         if isinstance(obj, dict):
-            if "uuid" in obj and ("price" in obj or "priceRates" in obj) and ("code" in obj or "slug" in obj):
+            if ("uuid" in obj or "code" in obj) and ("price" in obj or "priceRates" in obj) and ("address" in obj or "slug" in obj or "title" in obj):
                 results.append(obj)
             else:
                 for v in obj.values():
@@ -86,8 +98,14 @@ class RealtProvider(BaseProvider):
         else:
             return None
 
-        slug = obj.get("slug") or f"object/{code}"
-        url = slug if str(slug).startswith("http") else f"https://realt.by/sale-flats/{str(slug).lstrip('/')}"
+        slug = obj.get("slug") or f"object/{code}/"
+        if str(slug).startswith("http"):
+            url = str(slug)
+        elif str(slug).startswith("/"):
+            url = f"https://realt.by{slug}"
+        else:
+            url = f"https://realt.by/sale-flats/{str(slug).lstrip('/')}"
+
         loc = obj.get("location") or []
         lat = float(loc[1]) if isinstance(loc, list) and len(loc) == 2 else None
         lon = float(loc[0]) if isinstance(loc, list) and len(loc) == 2 else None
@@ -120,24 +138,60 @@ class RealtProvider(BaseProvider):
         doc = parse_html(html_text)
         items: list[RawListing] = []
         seen: set[str] = set()
-        for a in doc.css('a[href*="/sale-flats/object/"]'):
+        links = doc.css('a[href*="/object/"]')
+        for a in links:
             href = a.attr("href")
+            if "/sale-flats/object/" not in href and "/sale/flats/object/" not in href:
+                continue
             m = re.search(r"/object/(\d+)", href)
             if not m or m.group(1) in seen:
                 continue
             oid = m.group(1)
             seen.add(oid)
+
+            # Поднимаемся на 1–3 уровня вверх, чтобы захватить всю карточку (цену, площадь, адрес)
             txt = a.text()
-            pm = re.search(r"([\d\s]{4,})\s*(р\.|BYN|\$|USD)", txt, re.I)
-            if not pm:
+            node = a
+            for _ in range(3):
+                if re.search(r"([\d\s\xa0]{4,})\s*(?:р\.|BYN|ƃ|\$|USD)", txt, re.I):
+                    break
+                p = node.parent()
+                if p is None:
+                    break
+                node = p
+                cand = node.text()
+                if len(cand) > 1500:
+                    break
+                txt = cand
+
+            pm_byn = re.search(r"([\d\s\xa0]{5,})\s*(?:р\.|BYN|ƃ)", txt, re.I)
+            pm_usd = re.search(r"([\d\s\xa0]{4,})\s*(?:\$|USD)", txt, re.I)
+            if pm_byn:
+                price = float(re.sub(r"\s+", "", pm_byn.group(1)))
+                cur = "BYN"
+            elif pm_usd:
+                price = float(re.sub(r"\s+", "", pm_usd.group(1)))
+                cur = "USD"
+            else:
                 continue
-            price = float(re.sub(r"\s+", "", pm.group(1)))
-            cur = "USD" if "$" in pm.group(2) or "usd" in pm.group(2).lower() else "BYN"
+
+            m_rm = re.search(r"(\d+)-?комн", txt, re.I)
+            m_ar = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:/\s*(\d+(?:[.,]\d+)?))?\s*м", txt)
+            m_fl = re.search(r"(\d+)\s*/\s*(\d+)\s*этаж", txt, re.I)
+            m_mt = re.search(r"(?:м\.|метро)\s*([А-ЯЁа-яё\-\s]{3,25})", txt)
             full_url = href if href.startswith("http") else f"https://realt.by{href}"
             items.append(RawListing(
-                source=self.slug, external_id=oid, url=full_url, title=txt[:120] or f"Квартира Realt #{oid}",
+                source=self.slug, external_id=oid, url=full_url, title=txt[:130] or f"Квартира Realt #{oid}",
                 price_orig=price, currency_orig=cur, city=city, country_code="BY",
-                is_secondary=True, is_auction=is_auc, description=txt[:300], auction_risks=detect_auction_risks(txt),
+                address=txt[:120], metro_name=m_mt.group(1).strip() if m_mt else "",
+                rooms=int(m_rm.group(1)) if m_rm else None,
+                area_total=float(m_ar.group(1).replace(",", ".")) if m_ar else None,
+                area_living=float(m_ar.group(2).replace(",", ".")) if (m_ar and m_ar.group(2)) else None,
+                floor=int(m_fl.group(1)) if m_fl else None,
+                floors_total=int(m_fl.group(2)) if m_fl else None,
+                is_secondary=("новостройк" not in txt.lower()),
+                is_auction=is_auc or ("аукцион" in txt.lower()),
+                description=txt[:350], auction_risks=detect_auction_risks(txt),
             ))
         return items
 
@@ -146,7 +200,7 @@ class RealtProvider(BaseProvider):
             status, text = await self.http.get(url, use_tls=True, min_delay=2.5)
             if status in (404, 410):
                 return VerifyResult("ARCHIVED", f"HTTP {status}")
-            if status in (403, 429) or status >= 500:
+            if status in (403, 429) or status >= 500 or _is_cf_challenge(text):
                 return VerifyResult("TRANSIENT_ERROR", f"HTTP {status}")
             low = extract_plain_text(text).lower()
             if "перемещено в архив" in low or "страница не найдена" in low or "объявление удалено" in low:

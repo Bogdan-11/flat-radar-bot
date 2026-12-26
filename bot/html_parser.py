@@ -50,6 +50,15 @@ class SimpleNode:
         m = re.search(rf'{re.escape(name)}=["\']([^"\']+)["\']', self._html, re.I)
         return m.group(1) if m else default
 
+    def parent(self) -> Optional["SimpleNode"]:
+        if self._engine == "selectolax":
+            p = getattr(self._node, "parent", None)
+            return SimpleNode("selectolax", p) if p is not None else None
+        if self._engine == "lxml":
+            p = self._node.getparent()
+            return SimpleNode("lxml", p) if p is not None else None
+        return None
+
     def css(self, selector: str) -> list["SimpleNode"]:
         if self._engine == "selectolax":
             return [SimpleNode("selectolax", n) for n in self._node.css(selector)]

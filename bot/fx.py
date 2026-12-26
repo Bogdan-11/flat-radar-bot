@@ -9,7 +9,7 @@ from bot.http_client import HttpClient
 log = logging.getLogger(__name__)
 
 FALLBACK_USD_RATES = {
-    "USD": 1.0, "BYN": 3.0166, "EUR": 0.92, "PLN": 4.02, "RUB": 92.0,
+    "USD": 1.0, "BYN": 3.0155, "EUR": 0.92, "PLN": 4.02, "RUB": 92.0,
     "GEL": 2.75, "KZT": 495.0, "RSD": 108.0, "AED": 3.6725, "TRY": 34.5, "UAH": 41.5,
 }
 

@@ -10,7 +10,6 @@ EARTH_RADIUS_M = 6_371_000.0
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Точное расстояние по сфере между двумя точками WGS-84 в метрах."""
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     dphi = math.radians(lat2 - lat1)
     dlam = math.radians(lon2 - lon1)
@@ -19,7 +18,6 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def point_in_polygon(lat: float, lon: float, polygon: list[list[float]]) -> bool:
-    """Алгоритм Ray-Casting для произвольного полигона [[lat, lon], ...]."""
     n = len(polygon)
     if n < 3:
         return False
@@ -93,7 +91,6 @@ def _valid_coord(lat: float, lon: float) -> bool:
 
 
 def parse_webapp_zones(raw_data: str) -> list[SearchZone]:
-    """Строгая валидация и разбор JSON-пакета из Telegram.WebApp.sendData()."""
     if not raw_data or len(raw_data.encode("utf-8")) > 4096:
         raise ValueError("Превышен допустимый размер пакета (4096 байт).")
     obj = json.loads(raw_data)
@@ -151,6 +148,14 @@ def point_in_zone(lat: float, lon: float, zone: SearchZone) -> bool:
     return False
 
 
+def distance_to_center_m(lat: Optional[float], lon: Optional[float], presets: dict[str, Any]) -> Optional[int]:
+    """Минимальное расстояние в метрах до центра / ЖД-вокзала (пл. Ленина / Октябрьская)."""
+    if lat is None or lon is None:
+        return None
+    anchors = presets.get("center_anchors") or [{"lat": 53.8906, "lon": 27.5508}, {"lat": 53.9017, "lon": 27.5608}]
+    return int(round(min(haversine_m(lat, lon, float(a["lat"]), float(a["lon"])) for a in anchors)))
+
+
 def find_nearest_metro(
     lat: Optional[float],
     lon: Optional[float],
@@ -183,6 +188,7 @@ def matches_geo_filter(
     presets: dict[str, Any],
     custom_zones: list[SearchZone],
     city: str,
+    address_raw: str = "",
 ) -> tuple[bool, str, Optional[int], str, float]:
     active_zones = [z for z in custom_zones if z.enabled]
 
@@ -213,19 +219,33 @@ def matches_geo_filter(
                 st, dist, grp, bonus = find_nearest_metro(lat, lon, presets)
                 return True, st or metro_name_raw, dist, grp or f"zone:{z.name}", max(bonus, 2.0)
 
-    allowed = ["blue_core"] if geo_preset == "blue_core" else ["blue_core", "blue_ends", "red_west", "green_active", "green_2028"]
+    # Приоритетные улицы (например, ул. Веры Хоружей / Комаровка) всегда проходят даже без координат
+    addr_low = f"{address_raw} {metro_name_raw}".lower()
+    for p_str in presets.get("priority_streets", []):
+        if p_str in addr_low:
+            if lat is not None and lon is not None:
+                st, dist, grp, bonus = find_nearest_metro(lat, lon, presets)
+                return True, st or "Комаровка / ул. В. Хоружей", dist, grp or "blue_core", max(bonus, 3.0)
+            return True, "Комаровка / ул. В. Хоружей", 600, "blue_core", 3.5
+
+    allowed = (
+        ["blue_core"]
+        if geo_preset == "blue_core"
+        else ["blue_core", "blue_ends", "red_inner", "red_outer", "green_active", "green_2028"]
+    )
     if lat is not None and lon is not None:
         st, dist, grp, bonus = find_nearest_metro(lat, lon, presets, allowed_groups=allowed)
         if dist is not None and dist <= metro_radius_m:
             return True, st, dist, grp, bonus
         return False, st or metro_name_raw, dist, grp, bonus
 
+    # Fallback по названию станции (если у сайта нет координат в списке)
     if metro_name_raw:
         low = metro_name_raw.lower()
         for gkey in allowed:
             gdata = presets.get("metro_groups", {}).get(gkey, {})
             for st in gdata.get("stations", []):
-                sname = str(st["name"]).split("(")[0].strip().lower()
+                sname = str(st["name"]).split("(")[0].split("/")[0].strip().lower()
                 if sname and sname in low:
-                    return True, str(st["name"]), None, gkey, float(gdata.get("bonus", 2.0))
+                    return True, str(st["name"]), None, gkey, float(gdata.get("bonus", 0.0))
     return False, metro_name_raw, None, "", 0.0

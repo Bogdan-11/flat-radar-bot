@@ -83,7 +83,7 @@ class AppConfig:
 
     @property
     def max_pages_per_source(self) -> int:
-        return max(1, int(self.raw.get("providers", {}).get("max_pages_per_source", 4)))
+        return max(1, int(self.raw.get("providers", {}).get("max_pages_per_source", 8)))
 
     @property
     def quiet_hours(self) -> str:
@@ -117,6 +117,8 @@ class AppConfig:
             "market_type": str(f.get("market_type", "secondary")),
             "exclude_first_floor": bool(f.get("exclude_first_floor", True)),
             "exclude_last_floor": bool(f.get("exclude_last_floor", True)),
+            "allow_edge_floor_with_discount": bool(f.get("allow_edge_floor_with_discount", True)),
+            "edge_floor_min_discount_pct": float(f.get("edge_floor_min_discount_pct", 10.0)),
             "min_rooms": int(f.get("min_rooms", 1)),
             "max_rooms": int(f.get("max_rooms", 4)),
             "min_area_total": float(f.get("min_area_total", 25.0)),
@@ -126,7 +128,7 @@ class AppConfig:
             "metro_radius_m": int(g.get("metro_radius_m", 1200)),
             "geo_preset": str(g.get("geo_preset", "expanded_liquid")),
             "rental_tax_mode": str(liq.get("rental_tax_mode", "fixed_per_room")),
-            "rental_tax_value": float(liq.get("rental_tax_value", 53.0)),
+            "rental_tax_value": float(liq.get("rental_tax_value", 56.0)),
             "alert_min_score": float(liq.get("alert_min_score", 65.0)),
             "paused": False,
         }
